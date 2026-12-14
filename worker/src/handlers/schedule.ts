@@ -206,10 +206,10 @@ async function updateHistory(
 // queue written before this change.
 const UUID_KEY_PREFIX = `${KV_PREFIX_UUID}:`;
 const UUID_LENGTH = 32;
+const UUID_KEY_LENGTH = UUID_KEY_PREFIX.length + UUID_LENGTH;
 
 function toQueueEntry(key: string): string {
-  return key.length === UUID_KEY_PREFIX.length + UUID_LENGTH &&
-    key.startsWith(UUID_KEY_PREFIX)
+  return key.length === UUID_KEY_LENGTH && key.startsWith(UUID_KEY_PREFIX)
     ? key.slice(UUID_KEY_PREFIX.length)
     : key;
 }
