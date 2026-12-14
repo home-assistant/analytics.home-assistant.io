@@ -198,6 +198,26 @@ async function updateHistory(
   sentry.addBreadcrumb({ message: "Process complete" });
 }
 
+// Queue entries store the installation uuid without the "uuid:" key prefix.
+// That saves 5 bytes per entry and keeps the queue value under the 25 MiB KV
+// value limit for longer. A stored key is always the prefix plus a 32
+// character uuid (the only length the POST validator accepts), so an entry of
+// exactly 32 characters is a bare uuid, and anything else is a full key from a
+// queue written before this change.
+const UUID_KEY_PREFIX = `${KV_PREFIX_UUID}:`;
+const UUID_LENGTH = 32;
+
+function toQueueEntry(key: string): string {
+  return key.length === UUID_KEY_PREFIX.length + UUID_LENGTH &&
+    key.startsWith(UUID_KEY_PREFIX)
+    ? key.slice(UUID_KEY_PREFIX.length)
+    : key;
+}
+
+function fromQueueEntry(entry: string): string {
+  return entry.length === UUID_LENGTH ? `${UUID_KEY_PREFIX}${entry}` : entry;
+}
+
 async function processQueue(
   event: ScheduledWorkerEvent,
   sentry: Toucan
@@ -239,7 +259,7 @@ async function processQueue(
         // Entry does not have any extra keys
         queue.data = combineMetadataEntryData(queue.data, entry.metadata);
       } else {
-        queue.entries.push(entry.name);
+        queue.entries.push(toQueueEntry(entry.name));
       }
     }
   }
@@ -251,7 +271,10 @@ async function processQueue(
 
   async function handleEntry(entryKey: string) {
     let entryData;
-    entryData = await event.env.KV.get<IncomingPayload>(entryKey, "json");
+    entryData = await event.env.KV.get<IncomingPayload>(
+      fromQueueEntry(entryKey),
+      "json"
+    );
 
     if (entryData !== undefined && entryData !== null) {
       queue.data = combineEntryData(

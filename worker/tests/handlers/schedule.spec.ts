@@ -418,6 +418,106 @@ describe("schedule handler", function () {
       expect(event.env.KV.put).toHaveBeenCalledTimes(6);
     });
 
+    const uuidFor = (i: number) => i.toString(16).padStart(32, "0");
+    // A uuid that itself starts with the key prefix still round-trips.
+    const prefixedUuid = `uuid:${"c".repeat(27)}`;
+
+    const payloadReads = (event) =>
+      (event.env.KV.get as jest.Mock).mock.calls
+        .map(([key]) => key)
+        .filter((key) => key !== KV_KEY_QUEUE);
+
+    const storedQueue = (event) => {
+      const writes = (event.env.KV.put as jest.Mock).mock.calls.filter(
+        ([key]) => key === KV_KEY_QUEUE
+      );
+      expect(writes).toHaveLength(1);
+      return JSON.parse(writes[0][1]);
+    };
+
+    it("No queue - stores entries without the uuid prefix", async () => {
+      const event = MockedScheduledEvent({
+        controller: { cron: ScheduledTask.PROCESS_QUEUE },
+      });
+      const uuids = [
+        ...Array.from({ length: 1999 }, (_, i) => uuidFor(i)),
+        prefixedUuid,
+      ];
+      (event.env.KV.get as jest.Mock).mockImplementation(async (key: string) =>
+        key === KV_KEY_QUEUE ? createQueueDefaults() : {}
+      );
+      (event.env.KV.list as jest.Mock).mockImplementation(
+        async (data: { prefix: string; cursor?: string }) => {
+          const start = data.cursor === undefined ? 0 : 1000;
+          return {
+            keys: uuids.slice(start, start + 1000).map((uuid) => ({
+              name: `uuid:${uuid}`,
+              metadata: { e: ["i"] },
+            })),
+            cursor: "abc",
+            list_complete: data.cursor !== undefined,
+          };
+        }
+      );
+      (event.env.KV.getWithMetadata as jest.Mock).mockResolvedValue(
+        nothingCached
+      );
+
+      await handleSchedule(event, MockSentry);
+
+      // 800 reads, minus one per 1000 listed keys, in the first invocation.
+      expect(payloadReads(event)).toEqual(
+        uuids.slice(0, 798).map((uuid) => `uuid:${uuid}`)
+      );
+      expect(storedQueue(event).entries).toEqual(uuids.slice(798));
+      expect(MockSentry.captureException).not.toHaveBeenCalled();
+    });
+
+    it("Continue queue - reads entries with and without the uuid prefix", async () => {
+      const event = MockedScheduledEvent({
+        controller: { cron: ScheduledTask.PROCESS_QUEUE },
+      });
+      const oldEntry = `uuid:${uuidFor(1)}`;
+      const newEntry = uuidFor(2);
+      const filler = Array.from({ length: 900 }, (_, i) => uuidFor(1000 + i));
+      const entries = [oldEntry, newEntry, prefixedUuid, ...filler];
+      const counted = new Set([
+        oldEntry,
+        `uuid:${newEntry}`,
+        `uuid:${prefixedUuid}`,
+      ]);
+      (event.env.KV.get as jest.Mock).mockImplementation(
+        async (key: string) => {
+          if (key === KV_KEY_QUEUE) {
+            return {
+              schema_version: SCHEMA_VERSION_QUEUE,
+              process_complete: false,
+              entries,
+              data: createQueueData(),
+            };
+          }
+          return counted.has(key) ? { integrations: ["core_valid"] } : null;
+        }
+      );
+      (event.env.KV.getWithMetadata as jest.Mock).mockResolvedValue(
+        nothingCached
+      );
+
+      await handleSchedule(event, MockSentry);
+
+      expect(event.env.KV.list).not.toHaveBeenCalled();
+      expect(payloadReads(event)).toEqual([
+        oldEntry,
+        `uuid:${newEntry}`,
+        `uuid:${prefixedUuid}`,
+        ...filler.slice(0, 797).map((uuid) => `uuid:${uuid}`),
+      ]);
+      const queue = storedQueue(event);
+      expect(queue.entries).toEqual(filler.slice(797));
+      expect(queue.data.reports_integrations).toBe(3);
+      expect(MockSentry.captureException).not.toHaveBeenCalled();
+    });
+
     const hacsCacheEvent = (stored: {
       value: string | null;
       metadata: { refresh_after: number } | null;
