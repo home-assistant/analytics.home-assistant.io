@@ -14,6 +14,13 @@ export const HACS_DOMAINS_MAX_AGE = 86_400_000;
 export const FETCH_TIMEOUT = 10_000;
 
 export const SCHEMA_VERSION_QUEUE = 15;
+// A queue whose entries are bare uuids (without the "uuid:" key prefix) is
+// written with this version. Code that predates bare uuids accepts only
+// SCHEMA_VERSION_QUEUE, so after a rollback it restarts the day instead of
+// looking up keys that do not exist and publishing incomplete stats. Empty
+// queues keep SCHEMA_VERSION_QUEUE, so a rollback between two days changes
+// nothing.
+export const SCHEMA_VERSION_QUEUE_BARE_UUIDS = 16;
 export const SCHEMA_VERSION_ANALYTICS = 4;
 
 export const BRANDS_DOMAINS_URL =

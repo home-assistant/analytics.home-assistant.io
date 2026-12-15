@@ -14,6 +14,7 @@ import {
   ListEntry,
   MonthAgoData,
   SCHEMA_VERSION_QUEUE,
+  SCHEMA_VERSION_QUEUE_BARE_UUIDS,
   Queue,
   QueueData,
   ScheduledTask,
@@ -218,6 +219,15 @@ function fromQueueEntry(entry: string): string {
   return entry.length === UUID_LENGTH ? `${UUID_KEY_PREFIX}${entry}` : entry;
 }
 
+// Queues written before bare uuids (SCHEMA_VERSION_QUEUE) are continued too,
+// so a deploy during a day does not restart it.
+function isKnownQueueVersion(version: number): boolean {
+  return (
+    version === SCHEMA_VERSION_QUEUE ||
+    version === SCHEMA_VERSION_QUEUE_BARE_UUIDS
+  );
+}
+
 async function processQueue(
   event: ScheduledWorkerEvent,
   sentry: Toucan
@@ -231,18 +241,16 @@ async function processQueue(
 
   if (
     queue.entries.length === 0 ||
-    queue.schema_version !== SCHEMA_VERSION_QUEUE
+    !isKnownQueueVersion(queue.schema_version)
   ) {
-    if (
-      queue.schema_version === SCHEMA_VERSION_QUEUE &&
-      queue.process_complete
-    ) {
+    if (isKnownQueueVersion(queue.schema_version) && queue.process_complete) {
       sentry.addBreadcrumb({ message: "Process complete, waiting for reset" });
       return;
     }
     sentry.addBreadcrumb({ message: "Reset queue and get list of entries" });
     // Reset queue
     queue = createQueueDefaults();
+    queue.schema_version = SCHEMA_VERSION_QUEUE_BARE_UUIDS;
 
     const kv_list = await listKV(event, KV_PREFIX_UUID);
     maxWorkerInvocations -= Math.floor(kv_list.length / 1000);
