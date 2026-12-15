@@ -1,4 +1,10 @@
-import { AnalyticsData, SCHEMA_VERSION_ANALYTICS } from "../data";
+import {
+  AnalyticsData,
+  Queue,
+  SCHEMA_VERSION_ANALYTICS,
+  UUID_KEY_PREFIX,
+  UUID_KEY_PREFIX_LENGTH,
+} from "../data";
 
 export const migrateAnalyticsData = (data: any): AnalyticsData => {
   if (
@@ -83,4 +89,21 @@ export const migrateAnalyticsData = (data: any): AnalyticsData => {
   }
 
   return analyticsData;
+};
+
+// Queue schema 15 stored the full "uuid:<uuid>" KV key in each entry, schema 16
+// stores the bare uuid (5 bytes less per entry, to keep the queue value under
+// the 25 MiB KV value limit). A queue written by the previous version is
+// converted, so a deploy continues the day instead of restarting it. Any other
+// version is returned as it is, and processQueue restarts the day.
+export const migrateQueue = (queue: Queue): Queue => {
+  if (queue.schema_version === 15) {
+    queue.entries = queue.entries.map((entry) =>
+      entry.startsWith(UUID_KEY_PREFIX)
+        ? entry.slice(UUID_KEY_PREFIX_LENGTH)
+        : entry
+    );
+    queue.schema_version = 16;
+  }
+  return queue;
 };

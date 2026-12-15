@@ -1,5 +1,9 @@
-import { SCHEMA_VERSION_ANALYTICS } from "../../src/data";
-import { migrateAnalyticsData } from "../../src/utils/migrate";
+import {
+  createQueueData,
+  SCHEMA_VERSION_ANALYTICS,
+  SCHEMA_VERSION_QUEUE,
+} from "../../src/data";
+import { migrateAnalyticsData, migrateQueue } from "../../src/utils/migrate";
 import { MockedSentry } from "../mock";
 
 describe("migrateAnalyticsData", function () {
@@ -57,5 +61,40 @@ describe("migrateAnalyticsData", function () {
       migrateAnalyticsData({ current: { active_installations: 1337 } }).current
         .active_installations
     ).toBe(1337);
+  });
+});
+
+describe("migrateQueue", function () {
+  const uuid = "0123456789abcdef0123456789abcdef";
+  const queue = (schema_version: number, entries: string[]) => ({
+    schema_version,
+    process_complete: false,
+    entries,
+    data: createQueueData(),
+  });
+
+  it("migrate from 15: entries become bare uuids", function () {
+    const entries = [`uuid:${uuid}`, `uuid:uuid:${uuid.slice(5)}`];
+    expect(migrateQueue(queue(15, entries))).toEqual(
+      queue(SCHEMA_VERSION_QUEUE, [uuid, `uuid:${uuid.slice(5)}`])
+    );
+  });
+
+  it("migrate from 15: complete queue stays complete", function () {
+    const migrated = migrateQueue({ ...queue(15, []), process_complete: true });
+    expect(migrated.schema_version).toBe(SCHEMA_VERSION_QUEUE);
+    expect(migrated.process_complete).toBe(true);
+  });
+
+  it("current version is unchanged", function () {
+    expect(migrateQueue(queue(SCHEMA_VERSION_QUEUE, [uuid]))).toEqual(
+      queue(SCHEMA_VERSION_QUEUE, [uuid])
+    );
+  });
+
+  it("unknown version is unchanged", function () {
+    expect(migrateQueue(queue(14, [`uuid:${uuid}`]))).toEqual(
+      queue(14, [`uuid:${uuid}`])
+    );
   });
 });

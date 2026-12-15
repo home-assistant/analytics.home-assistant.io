@@ -5,6 +5,9 @@ export const KV_KEY_ADDONS = "addons";
 export const KV_KEY_HACS_DOMAINS = "hacs_domains";
 export const KV_PREFIX_HISTORY = "history";
 export const KV_PREFIX_UUID = "uuid";
+// Queue entries hold the bare uuid, without this prefix of its KV key.
+export const UUID_KEY_PREFIX = `${KV_PREFIX_UUID}:`;
+export const UUID_KEY_PREFIX_LENGTH = UUID_KEY_PREFIX.length;
 export const KV_MAX_PROCESS_ENTRIES = 800;
 
 // The HACS default repository list changes a few times a day and the queue is
@@ -13,7 +16,7 @@ export const HACS_DOMAINS_MAX_AGE = 86_400_000;
 
 export const FETCH_TIMEOUT = 10_000;
 
-export const SCHEMA_VERSION_QUEUE = 15;
+export const SCHEMA_VERSION_QUEUE = 16;
 export const SCHEMA_VERSION_ANALYTICS = 4;
 
 export const BRANDS_DOMAINS_URL =

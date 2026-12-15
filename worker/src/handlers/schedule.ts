@@ -11,6 +11,8 @@ import {
   KV_MAX_PROCESS_ENTRIES,
   KV_PREFIX_HISTORY,
   KV_PREFIX_UUID,
+  UUID_KEY_PREFIX,
+  UUID_KEY_PREFIX_LENGTH,
   ListEntry,
   MonthAgoData,
   SCHEMA_VERSION_QUEUE,
@@ -38,7 +40,7 @@ import {
 import { fetchJson } from "../utils/fetch-json";
 import { groupVersions } from "../utils/group-versions";
 import { median } from "../utils/median";
-import { migrateAnalyticsData } from "../utils/migrate";
+import { migrateAnalyticsData, migrateQueue } from "../utils/migrate";
 
 export async function handleSchedule(
   event: ScheduledWorkerEvent,
@@ -74,8 +76,10 @@ export async function handleSchedule(
 }
 
 const getQueueData = async (event: ScheduledWorkerEvent): Promise<Queue> =>
-  (await event.env.KV.get<Queue>(KV_KEY_QUEUE, "json")) ||
-  createQueueDefaults();
+  migrateQueue(
+    (await event.env.KV.get<Queue>(KV_KEY_QUEUE, "json")) ||
+      createQueueDefaults()
+  );
 
 const getAnalyticsData = async (
   event: ScheduledWorkerEvent
@@ -239,7 +243,7 @@ async function processQueue(
         // Entry does not have any extra keys
         queue.data = combineMetadataEntryData(queue.data, entry.metadata);
       } else {
-        queue.entries.push(entry.name);
+        queue.entries.push(entry.name.slice(UUID_KEY_PREFIX_LENGTH));
       }
     }
   }
@@ -251,7 +255,10 @@ async function processQueue(
 
   async function handleEntry(entryKey: string) {
     let entryData;
-    entryData = await event.env.KV.get<IncomingPayload>(entryKey, "json");
+    entryData = await event.env.KV.get<IncomingPayload>(
+      `${UUID_KEY_PREFIX}${entryKey}`,
+      "json"
+    );
 
     if (entryData !== undefined && entryData !== null) {
       queue.data = combineEntryData(
