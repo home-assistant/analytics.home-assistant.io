@@ -11,10 +11,10 @@ import {
   KV_MAX_PROCESS_ENTRIES,
   KV_PREFIX_HISTORY,
   KV_PREFIX_UUID,
+  UUID_KEY_PREFIX,
   ListEntry,
   MonthAgoData,
   SCHEMA_VERSION_QUEUE,
-  SCHEMA_VERSION_QUEUE_BARE_UUIDS,
   Queue,
   QueueData,
   ScheduledTask,
@@ -39,7 +39,7 @@ import {
 import { fetchJson } from "../utils/fetch-json";
 import { groupVersions } from "../utils/group-versions";
 import { median } from "../utils/median";
-import { migrateAnalyticsData } from "../utils/migrate";
+import { migrateAnalyticsData, migrateQueue } from "../utils/migrate";
 
 export async function handleSchedule(
   event: ScheduledWorkerEvent,
@@ -75,8 +75,10 @@ export async function handleSchedule(
 }
 
 const getQueueData = async (event: ScheduledWorkerEvent): Promise<Queue> =>
-  (await event.env.KV.get<Queue>(KV_KEY_QUEUE, "json")) ||
-  createQueueDefaults();
+  migrateQueue(
+    (await event.env.KV.get<Queue>(KV_KEY_QUEUE, "json")) ||
+      createQueueDefaults()
+  );
 
 const getAnalyticsData = async (
   event: ScheduledWorkerEvent
@@ -199,35 +201,6 @@ async function updateHistory(
   sentry.addBreadcrumb({ message: "Process complete" });
 }
 
-// Queue entries store the installation uuid without the "uuid:" key prefix.
-// That saves 5 bytes per entry and keeps the queue value under the 25 MiB KV
-// value limit for longer. A stored key is always the prefix plus a 32
-// character uuid (the only length the POST validator accepts), so an entry of
-// exactly 32 characters is a bare uuid, and anything else is a full key from a
-// queue written before this change.
-const UUID_KEY_PREFIX = `${KV_PREFIX_UUID}:`;
-const UUID_LENGTH = 32;
-const UUID_KEY_LENGTH = UUID_KEY_PREFIX.length + UUID_LENGTH;
-
-function toQueueEntry(key: string): string {
-  return key.length === UUID_KEY_LENGTH && key.startsWith(UUID_KEY_PREFIX)
-    ? key.slice(UUID_KEY_PREFIX.length)
-    : key;
-}
-
-function fromQueueEntry(entry: string): string {
-  return entry.length === UUID_LENGTH ? `${UUID_KEY_PREFIX}${entry}` : entry;
-}
-
-// Queues written before bare uuids (SCHEMA_VERSION_QUEUE) are continued too,
-// so a deploy during a day does not restart it.
-function isKnownQueueVersion(version: number): boolean {
-  return (
-    version === SCHEMA_VERSION_QUEUE ||
-    version === SCHEMA_VERSION_QUEUE_BARE_UUIDS
-  );
-}
-
 async function processQueue(
   event: ScheduledWorkerEvent,
   sentry: Toucan
@@ -241,16 +214,18 @@ async function processQueue(
 
   if (
     queue.entries.length === 0 ||
-    !isKnownQueueVersion(queue.schema_version)
+    queue.schema_version !== SCHEMA_VERSION_QUEUE
   ) {
-    if (isKnownQueueVersion(queue.schema_version) && queue.process_complete) {
+    if (
+      queue.schema_version === SCHEMA_VERSION_QUEUE &&
+      queue.process_complete
+    ) {
       sentry.addBreadcrumb({ message: "Process complete, waiting for reset" });
       return;
     }
     sentry.addBreadcrumb({ message: "Reset queue and get list of entries" });
     // Reset queue
     queue = createQueueDefaults();
-    queue.schema_version = SCHEMA_VERSION_QUEUE_BARE_UUIDS;
 
     const kv_list = await listKV(event, KV_PREFIX_UUID);
     maxWorkerInvocations -= Math.floor(kv_list.length / 1000);
@@ -267,7 +242,7 @@ async function processQueue(
         // Entry does not have any extra keys
         queue.data = combineMetadataEntryData(queue.data, entry.metadata);
       } else {
-        queue.entries.push(toQueueEntry(entry.name));
+        queue.entries.push(entry.name.slice(UUID_KEY_PREFIX.length));
       }
     }
   }
@@ -280,7 +255,7 @@ async function processQueue(
   async function handleEntry(entryKey: string) {
     let entryData;
     entryData = await event.env.KV.get<IncomingPayload>(
-      fromQueueEntry(entryKey),
+      `${UUID_KEY_PREFIX}${entryKey}`,
       "json"
     );
 
