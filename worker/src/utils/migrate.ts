@@ -3,6 +3,7 @@ import {
   Queue,
   SCHEMA_VERSION_ANALYTICS,
   UUID_KEY_PREFIX,
+  UUID_KEY_PREFIX_LENGTH,
 } from "../data";
 
 export const migrateAnalyticsData = (data: any): AnalyticsData => {
@@ -99,7 +100,7 @@ export const migrateQueue = (queue: Queue): Queue => {
   if (queue.schema_version === 15) {
     queue.entries = queue.entries.map((entry) =>
       entry.startsWith(UUID_KEY_PREFIX)
-        ? entry.slice(UUID_KEY_PREFIX.length)
+        ? entry.slice(UUID_KEY_PREFIX_LENGTH)
         : entry
     );
     queue.schema_version = 16;

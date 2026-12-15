@@ -12,6 +12,7 @@ import {
   KV_PREFIX_HISTORY,
   KV_PREFIX_UUID,
   UUID_KEY_PREFIX,
+  UUID_KEY_PREFIX_LENGTH,
   ListEntry,
   MonthAgoData,
   SCHEMA_VERSION_QUEUE,
@@ -242,7 +243,7 @@ async function processQueue(
         // Entry does not have any extra keys
         queue.data = combineMetadataEntryData(queue.data, entry.metadata);
       } else {
-        queue.entries.push(entry.name.slice(UUID_KEY_PREFIX.length));
+        queue.entries.push(entry.name.slice(UUID_KEY_PREFIX_LENGTH));
       }
     }
   }

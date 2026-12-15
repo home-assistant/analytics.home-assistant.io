@@ -7,6 +7,7 @@ export const KV_PREFIX_HISTORY = "history";
 export const KV_PREFIX_UUID = "uuid";
 // Queue entries hold the bare uuid, without this prefix of its KV key.
 export const UUID_KEY_PREFIX = `${KV_PREFIX_UUID}:`;
+export const UUID_KEY_PREFIX_LENGTH = UUID_KEY_PREFIX.length;
 export const KV_MAX_PROCESS_ENTRIES = 800;
 
 // The HACS default repository list changes a few times a day and the queue is
