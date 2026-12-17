@@ -222,6 +222,89 @@ describe("schedule handler", function () {
         })
       );
     });
+
+    it("Counts every page of the listing", async () => {
+      const event = MockedScheduledEvent({
+        controller: { cron: ScheduledTask.UPDATE_HISTORY },
+      });
+      (event.env.KV.get as jest.Mock).mockImplementation(async () => ({
+        current: { extended_data_from: 3 },
+        history: [],
+        schema_version: SCHEMA_VERSION_ANALYTICS,
+      }));
+      (event.env.KV.list as jest.Mock).mockImplementation(
+        async ({ cursor }: { prefix: string; cursor?: string }) =>
+          cursor === undefined
+            ? {
+                list_complete: false,
+                cursor: "page-2",
+                keys: [
+                  { name: "uuid:1", metadata: { v: "2021.1.1", i: "o" } },
+                  { name: "uuid:2", metadata: { v: "2021.1.2", i: "c" } },
+                ],
+              }
+            : {
+                list_complete: true,
+                keys: [{ name: "uuid:3", metadata: { v: "2021.1.2", i: "c" } }],
+              }
+      );
+
+      await handleSchedule(event, MockSentry);
+
+      expect((event.env.KV.list as jest.Mock).mock.calls).toEqual([
+        [{ prefix: "uuid", cursor: undefined }],
+        [{ prefix: "uuid", cursor: "page-2" }],
+      ]);
+      expect(event.env.KV.put).toHaveBeenCalledTimes(1);
+      const stored = JSON.parse((event.env.KV.put as jest.Mock).mock.calls[0][1]);
+      expect(stored.current.active_installations).toBe(3);
+      expect(stored.current.installation_types).toEqual(
+        expect.objectContaining({ os: 1, core: 2 })
+      );
+      expect(stored.history).toHaveLength(1);
+    });
+
+    it("Entries with missing metadata on a later page", async () => {
+      const event = MockedScheduledEvent({
+        controller: { cron: ScheduledTask.UPDATE_HISTORY },
+      });
+      (event.env.KV.get as jest.Mock).mockImplementation(
+        async (key: string) =>
+          ({
+            [KV_KEY_CORE_ANALYTICS]: { "1234": { active_installations: 3 } },
+            "uuid:3": { version: "2021.1.3" },
+          })[key]
+      );
+      (event.env.KV.list as jest.Mock).mockImplementation(
+        async ({ cursor }: { prefix: string; cursor?: string }) =>
+          cursor === undefined
+            ? {
+                list_complete: false,
+                cursor: "page-2",
+                keys: [{ name: "uuid:1", metadata: { v: "2021.1.1", i: "o" } }],
+              }
+            : {
+                list_complete: true,
+                keys: [{ name: "uuid:3", expiration: 1234567 }],
+              }
+      );
+
+      await handleSchedule(event, MockSentry);
+
+      expect(event.env.KV.put).toHaveBeenCalledTimes(1);
+      expect(event.env.KV.put).toHaveBeenCalledWith(
+        "uuid:3",
+        expect.any(String),
+        expect.objectContaining({
+          expiration: 1234567,
+          metadata: expect.objectContaining({ v: "2021.1.3" }),
+        })
+      );
+      expect(MockSentry.captureMessage).toHaveBeenCalledWith(
+        "1 entries is missing metadata",
+        "info"
+      );
+    });
   });
 
   describe("PROCESS_QUEUE", function () {
@@ -480,6 +563,16 @@ describe("schedule handler", function () {
     it("No queue - stores entries without the uuid prefix", async () => {
       const event = listingEvent(createQueueDefaults());
       await handleSchedule(event, MockSentry);
+      expectNewQueue(event);
+    });
+
+    it("No queue - lists page by page, passing on the cursor", async () => {
+      const event = listingEvent(createQueueDefaults());
+      await handleSchedule(event, MockSentry);
+      expect((event.env.KV.list as jest.Mock).mock.calls).toEqual([
+        [{ prefix: "uuid", cursor: undefined }],
+        [{ prefix: "uuid", cursor: "abc" }],
+      ]);
       expectNewQueue(event);
     });
 
