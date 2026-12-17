@@ -145,9 +145,18 @@ async function updateHistory(
   const timestampString = String(timestamp);
 
   sentry.addBreadcrumb({ message: "List UUID entries" });
-  const kv_list = await listKV(event, KV_PREFIX_UUID);
-
-  const missingMetata = kv_list.filter((entry) => !entry.metadata);
+  // Combine one KV.list page at a time, so every key with its metadata is
+  // not held in memory next to the analytics data.
+  const missingMetadata: ListEntry[] = [];
+  await forEachKVPage(event, KV_PREFIX_UUID, (keys) => {
+    for (const entry of keys) {
+      if (entry.metadata) {
+        data = combineMetadataEntryData(data, entry.metadata);
+      } else {
+        missingMetadata.push(entry);
+      }
+    }
+  });
 
   async function handleMissingMetadata(entry: ListEntry) {
     const value = await event.env.KV.get<IncomingPayload>(entry.name, "json");
@@ -157,23 +166,17 @@ async function updateHistory(
     });
   }
 
-  if (missingMetata.length !== 0) {
+  if (missingMetadata.length !== 0) {
     sentry.captureMessage(
-      `${missingMetata.length} entries is missing metadata`,
+      `${missingMetadata.length} entries is missing metadata`,
       "info"
     );
     await Promise.all(
-      missingMetata
+      missingMetadata
         .splice(0, Math.round(KV_MAX_PROCESS_ENTRIES / 2))
         .map((entry) => handleMissingMetadata(entry))
     );
     return;
-  }
-
-  for (const entry of kv_list) {
-    if (entry.metadata) {
-      data = combineMetadataEntryData(data, entry.metadata);
-    }
   }
 
   sentry.addBreadcrumb({ message: "Update analyticsData" });
@@ -228,24 +231,26 @@ async function processQueue(
     // Reset queue
     queue = createQueueDefaults();
 
-    const kv_list = await listKV(event, KV_PREFIX_UUID);
-    maxWorkerInvocations -= Math.floor(kv_list.length / 1000);
+    // Handle one KV.list page at a time: only the queued names outlive their
+    // page, not every key with its metadata.
+    const listed = await forEachKVPage(event, KV_PREFIX_UUID, (keys) => {
+      for (const entry of keys) {
+        if (
+          entry.metadata &&
+          entry.metadata[UuidMetadataKey.EXTRA].length === 0
+        ) {
+          // Entry does not have any extra keys
+          queue.data = combineMetadataEntryData(queue.data, entry.metadata);
+        } else {
+          queue.entries.push(entry.name.slice(UUID_KEY_PREFIX_LENGTH));
+        }
+      }
+    });
+    maxWorkerInvocations -= Math.floor(listed / 1000);
 
     sentry.addBreadcrumb({
-      message: `${kv_list.length} entries`,
+      message: `${listed} entries`,
     });
-
-    for (const entry of kv_list) {
-      if (
-        entry.metadata &&
-        entry.metadata[UuidMetadataKey.EXTRA].length === 0
-      ) {
-        // Entry does not have any extra keys
-        queue.data = combineMetadataEntryData(queue.data, entry.metadata);
-      } else {
-        queue.entries.push(entry.name.slice(UUID_KEY_PREFIX_LENGTH));
-      }
-    }
   }
 
   sentry.addBreadcrumb({
@@ -514,24 +519,33 @@ function parseHacsDomains(value: string): string[] | null {
   }
 }
 
+// Lists the keys with the prefix one KV.list page (up to 1000 keys) at a
+// time and hands each page to handlePage, so a caller that only needs a
+// summary never holds every key at once. Returns the number of keys listed.
+async function forEachKVPage(
+  event: ScheduledWorkerEvent,
+  prefix: string,
+  handlePage: (keys: ListEntry[]) => void
+): Promise<number> {
+  let listed = 0;
+  let cursor: string | undefined;
+  do {
+    const response = await event.env.KV.list({ prefix, cursor });
+    handlePage(response.keys as ListEntry[]);
+    listed += response.keys.length;
+    cursor = response.list_complete ? undefined : response.cursor;
+  } while (cursor !== undefined);
+  return listed;
+}
+
 async function listKV(
   event: ScheduledWorkerEvent,
   prefix: string
 ): Promise<ListEntry[]> {
-  let entries: ListEntry[] = [];
-
-  let lastResponse;
-  while (lastResponse === undefined || !lastResponse.list_complete) {
-    lastResponse = await event.env.KV.list({
-      prefix,
-      cursor: lastResponse !== undefined ? lastResponse.cursor : undefined,
-    });
-
-    for (const key of lastResponse.keys) {
-      entries.push(key as ListEntry);
-    }
-  }
-
+  const entries: ListEntry[] = [];
+  await forEachKVPage(event, prefix, (keys) => {
+    entries.push(...keys);
+  });
   return entries;
 }
 
