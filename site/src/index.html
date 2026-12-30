@@ -253,6 +253,10 @@ extra_head_contents: <script src="/static/svg-pan-zoom.min.js"></script>
     colorMax: "#004D40",
     hideFlag: true,
     initialZoom: 1.0,
+    // Most countries are far below the leading ones. On a linear scale they
+    // all end up in the lightest color, the square root spreads them out.
+    ratioType: (value, min, max) =>
+      Math.sqrt(Math.min(1, Math.max(0, (value - min) / (max - min)))),
     data: {{ data.current.countries | countriesForMap }},
   });
 </script>
