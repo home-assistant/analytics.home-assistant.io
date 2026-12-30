@@ -35,9 +35,10 @@ const mapData = (countries) => {
 
   return {
     data: {
-      installations: { format: "{0} Installations" },
+      installations: { format: "{0} Installations", thousandSeparator: "," },
       perMillion: {
         format: "{0} Installations per million inhabitants",
+        thousandSeparator: ",",
         thresholdMax: scaleMax || undefined,
       },
     },
